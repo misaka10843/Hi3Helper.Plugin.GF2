@@ -1,0 +1,122 @@
+name: Release GF2
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable plugin SemVer (for example 0.1.0)
+        type: string
+        required: true
+      publish_profile:
+        description: Native AOT optimization profile
+        type: choice
+        default: ReleasePublish-O1
+        options: [ReleasePublish-O1, ReleasePublish-O2, ReleasePublish]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gf2-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Validate stable release plan
+        shell: pwsh
+        env:
+          PLUGIN_VERSION: ${{ inputs.version }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          $plan = & ./.github/scripts/Invoke-PluginRelease.ps1 -Action Plan -GF2Version $env:PLUGIN_VERSION
+          if ($env:PLUGIN_VERSION -match '[-+]') { throw 'Stable distribution requires an unqualified x.y.z version.' }
+          & ./.github/scripts/Invoke-PluginRelease.ps1 -Action CheckTags -Plan $plan -Revision $env:SOURCE_SHA
+  build:
+    needs: prepare
+    uses: ./.github/workflows/package.yml
+    with:
+      version: ${{ inputs.version }}
+      publish_profile: ${{ inputs.publish_profile }}
+  publish:
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-GF2
+          path: release-artifacts/release-GF2
+      - name: Checkout distribution repository
+        uses: actions/checkout@v6
+        with:
+          repository: misaka10843/CollapsePlugin-ReleaseRepo
+          path: target-repo
+          token: ${{ secrets.RELEASE_REPO_TOKEN }}
+      - name: Validate and stage distribution
+        shell: pwsh
+        env:
+          PLUGIN_VERSION: ${{ inputs.version }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          $plan = & ./.github/scripts/Invoke-PluginRelease.ps1 -Action Plan -GF2Version $env:PLUGIN_VERSION
+          & ./.github/scripts/Invoke-PluginRelease.ps1 -Action Collect -Plan $plan -Source ./release-artifacts -Destination ./target-repo
+          & ./.github/scripts/Invoke-PluginRelease.ps1 -Action Notes -Short GF2 -Version $env:PLUGIN_VERSION -Revision $env:SOURCE_SHA -Destination RELEASE_NOTES.md
+          & ./.github/scripts/Invoke-PluginRelease.ps1 -Action CheckTags -Plan $plan -Revision $env:SOURCE_SHA
+      - name: Publish from the exact build commit
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PLUGIN_VERSION: ${{ inputs.version }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          $tag = "GF2@v$env:PLUGIN_VERSION"
+          $files = @(Get-ChildItem -LiteralPath ./release-artifacts/release-GF2/GF2/build -Filter '*.zip' -File | ForEach-Object FullName)
+          gh release create $tag @files --target $env:SOURCE_SHA --title "GF2 v$env:PLUGIN_VERSION" --notes-file RELEASE_NOTES.md
+          if ($LASTEXITCODE -ne 0) { throw 'Release creation failed; existing tags and assets are never replaced.' }
+      - name: Propose distribution update
+        uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ secrets.RELEASE_REPO_TOKEN }}
+          path: target-repo
+          branch: plugins-release-${{ github.run_id }}
+          base: main
+          title: 'Release GF2 v${{ inputs.version }}'
+          body-path: RELEASE_NOTES.md
+          commit-message: 'feat (release): update GF2 plugin package'
+          delete-branch: false
+      - name: Write back distributed version
+        shell: pwsh
+        env:
+          PLUGIN_VERSION: ${{ inputs.version }}
+          SOURCE_SHA: ${{ github.sha }}
+          SOURCE_BRANCH: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          if ($env:REF_TYPE -ne 'branch') { Write-Host 'Tag build: no version writeback.'; exit 0 }
+          git fetch origin $env:SOURCE_BRANCH
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect source branch.' }
+          if ((git rev-parse FETCH_HEAD) -ne $env:SOURCE_SHA) { Write-Host 'Source branch advanced; skip version writeback.'; exit 0 }
+          $plan = & ./.github/scripts/Invoke-PluginRelease.ps1 -Action Plan -GF2Version $env:PLUGIN_VERSION
+          & ./.github/scripts/Invoke-PluginRelease.ps1 -Action Bump -Plan $plan
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add -- Hi3Helper.Plugin.GF2/Hi3Helper.Plugin.GF2.csproj
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 1) {
+            git commit -m 'feat (release): bump plugin versions [skip ci]'
+            if ($LASTEXITCODE -ne 0) { throw 'Version commit failed.' }
+            git push origin "HEAD:refs/heads/$env:SOURCE_BRANCH"
+            if ($LASTEXITCODE -ne 0) { throw 'Version push failed; no force push attempted.' }
+          } elseif ($LASTEXITCODE -ne 0) { throw 'Cannot inspect version changes.' }

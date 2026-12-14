@@ -1,0 +1,72 @@
+name: Pre-Release GF2
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Plugin SemVer (for example 0.1.0-pre.1)
+        type: string
+        required: true
+      publish_profile:
+        description: Native AOT optimization profile
+        type: choice
+        default: ReleasePublish-O1
+        options: [ReleasePublish-O1, ReleasePublish-O2, ReleasePublish, DebugPublish]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gf2-prerelease
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+      - name: Validate pre-release version
+        shell: pwsh
+        env:
+          PLUGIN_VERSION: ${{ inputs.version }}
+        run: |
+          & ./.github/scripts/Invoke-PluginRelease.ps1 -Action Plan -GF2Version $env:PLUGIN_VERSION
+          if ($env:PLUGIN_VERSION -notmatch '-') { throw 'A pre-release version must have a SemVer prerelease suffix.' }
+  build:
+    needs: prepare
+    uses: ./.github/workflows/package.yml
+    with:
+      version: ${{ inputs.version }}
+      publish_profile: ${{ inputs.publish_profile }}
+  publish:
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-GF2
+          path: release-artifacts/release-GF2
+      - name: Validate and publish immutable pre-release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PLUGIN_VERSION: ${{ inputs.version }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          & ./.github/scripts/Invoke-PluginRelease.ps1 -Action Validate -Short GF2 -Source ./release-artifacts/release-GF2/GF2
+          & ./.github/scripts/Invoke-PluginRelease.ps1 -Action Notes -Short GF2 -Version $env:PLUGIN_VERSION -Revision $env:SOURCE_SHA -Destination RELEASE_NOTES.md
+          $plan = & ./.github/scripts/Invoke-PluginRelease.ps1 -Action Plan -GF2Version $env:PLUGIN_VERSION
+          & ./.github/scripts/Invoke-PluginRelease.ps1 -Action CheckTags -Plan $plan -Revision $env:SOURCE_SHA
+          $tag = "GF2@v$env:PLUGIN_VERSION"
+          $files = @(Get-ChildItem -LiteralPath ./release-artifacts/release-GF2/GF2/build -Filter '*.zip' -File | ForEach-Object FullName)
+          gh release create $tag @files --target $env:SOURCE_SHA --title "GF2 v$env:PLUGIN_VERSION" --notes-file RELEASE_NOTES.md --prerelease
+          if ($LASTEXITCODE -ne 0) { throw 'Pre-release creation failed; existing tags and assets are never replaced.' }

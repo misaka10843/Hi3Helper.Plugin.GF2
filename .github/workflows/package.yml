@@ -1,0 +1,68 @@
+name: Package GF2
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        default: ''
+      publish_profile:
+        type: string
+        default: ReleasePublish-O1
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          submodules: recursive
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Test release tooling
+        shell: pwsh
+        run: ./.github/scripts/Test-PluginRelease.ps1
+      - name: Test protocol without external services
+        shell: pwsh
+        run: |
+          dotnet run --project tests/ProtocolTests -c Release
+          if ($LASTEXITCODE -ne 0) { throw 'Protocol tests failed.' }
+      - name: Test presentation and host progress contract
+        shell: pwsh
+        run: |
+          dotnet run --project tests/PresentationTests -c Release
+          if ($LASTEXITCODE -ne 0) { throw 'Presentation and progress tests failed.' }
+      - name: Publish, separate symbols, index and validate
+        id: package
+        shell: pwsh
+        env:
+          PLUGIN_VERSION: ${{ inputs.version }}
+          PUBLISH_PROFILE: ${{ inputs.publish_profile }}
+        run: |
+          & ./.github/scripts/Build-Plugin.ps1 -Version $env:PLUGIN_VERSION -PublishProfile $env:PUBLISH_PROFILE -OutputDirectory "$PWD/artifacts/ci"
+      - name: Check Native AOT exports
+        shell: pwsh
+        env:
+          RUNTIME_PATH: ${{ steps.package.outputs.runtime }}
+        run: |
+          dotnet run --project tests/AbiSmoke -c Release -- "$env:RUNTIME_PATH/GF2.dll"
+          if ($LASTEXITCODE -ne 0) { throw 'Native ABI smoke test failed.' }
+      - name: Retain debug symbols separately
+        uses: actions/upload-artifact@v4
+        with:
+          name: symbols-GF2
+          path: ${{ steps.package.outputs.symbols }}/**/*.pdb
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload validated release payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-GF2
+          path: ${{ steps.package.outputs.bundle }}/
+          if-no-files-found: error
+          retention-days: 14
