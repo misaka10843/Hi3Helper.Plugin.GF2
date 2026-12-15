@@ -91,6 +91,9 @@ using (FileStream clientLock = new(Path.Combine(game, "GF2_Exilium.exe"), FileMo
 List<OperationProgress> cachedFrames = [];
 await installer.InstallAsync(game, cachedFrames.Add);
 Check(cachedFrames.All(x => x.State != "Download"), "fully cached verification does not pretend to be a network download");
+InstallPlan clientNeeded = verifiedPlan with { NeedsClient = true };
+Check(await installer.GetCachedBytesAsync(game, clientNeeded) == clientNeeded.TotalBytes,
+    "cached-size query includes a complete retained client package without hashing it");
 foreach (string phase in new[] { "Verify", "VerifyInstalled" })
 {
     OperationProgress[] frames = cachedFrames.Where(x => x.State == phase && x.Total > 0).ToArray();

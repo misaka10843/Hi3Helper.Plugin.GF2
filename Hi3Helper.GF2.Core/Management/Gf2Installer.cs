@@ -73,8 +73,12 @@ public sealed class Gf2Installer(HttpClient http, Func<int, CancellationToken, V
                 else if (lengths.TryGetValue(path, out long length) && length == file.Size) bytes += file.Size;
                 else if (lengths.ContainsKey(path + ".part")) bytes += Transfers.GetResumeOffset(file.Url, path, file.Size, file.Md5);
             }
-            if (plan.NeedsClient) bytes += Transfers.GetResumeOffset(plan.Config.ClientUri,
-                SafePaths.Resolve(root, "_Hi3_GF2/downloads/" + plan.Config.ClientVersion + "/GF2_Exilium_Origin.zip"), plan.ClientSize, null);
+            if (plan.NeedsClient)
+            {
+                string client = SafePaths.Resolve(root, "_Hi3_GF2/downloads/" + plan.Config.ClientVersion + "/GF2_Exilium_Origin.zip");
+                bytes += File.Exists(client) && new FileInfo(client).Length == plan.ClientSize ? plan.ClientSize
+                    : Transfers.GetResumeOffset(plan.Config.ClientUri, client, plan.ClientSize, null);
+            }
             return bytes;
         }, token);
     }

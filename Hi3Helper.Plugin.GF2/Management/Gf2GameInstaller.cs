@@ -74,6 +74,16 @@ public partial class Gf2GameInstaller(Gf2GameManager manager) : GameInstallerBas
         nint limiter = SpeedLimiterService.CreateServiceContext();
         Stopwatch timer = Stopwatch.StartNew();
         string outcome = "failed";
+        Dictionary<string, TimeSpan> timings = new();
+        string phase = "Preparing";
+        TimeSpan phaseStarted = TimeSpan.Zero;
+        void BeginPhase(string next)
+        {
+            TimeSpan elapsed = timer.Elapsed;
+            timings[phase] = timings.GetValueOrDefault(phase) + elapsed - phaseStarted;
+            phaseStarted = elapsed;
+            phase = next;
+        }
         try
         {
             Gf2Installer engine = new(manager.Http, (bytes, cancellation) => SpeedLimiterService.AddBytesOrWaitAsync(limiter, bytes, cancellation), LogStage);
@@ -85,6 +95,7 @@ public partial class Gf2GameInstaller(Gf2GameManager manager) : GameInstallerBas
             {
                 if (lastPhase != p.State)
                 {
+                    BeginPhase(p.State);
                     lastPhase = p.State;
                     SharedStatic.InstanceLogger.LogInformation("[GF2 Installer] Entering {Phase}", p.State);
                 }
@@ -101,8 +112,13 @@ public partial class Gf2GameInstaller(Gf2GameManager manager) : GameInstallerBas
         }
         finally
         {
+            BeginPhase("End");
+            await planGate.WaitAsync(CancellationToken.None);
+            try { cachedPlan = null; cachedRoot = null; }
+            finally { planGate.Release(); }
             SpeedLimiterService.FreeServiceContext(limiter);
-            SharedStatic.InstanceLogger.LogInformation("[GF2 Installer] Operation {Outcome} after {Seconds:F2}s", outcome, timer.Elapsed.TotalSeconds);
+            SharedStatic.InstanceLogger.LogInformation("[GF2 Installer] Operation {Outcome} after {Seconds:F2}s ({Phases})", outcome,
+                timer.Elapsed.TotalSeconds, string.Join(", ", timings.Select(x => $"{x.Key}={x.Value.TotalSeconds:F2}s")));
         }
     }
     public override void Dispose() { }
