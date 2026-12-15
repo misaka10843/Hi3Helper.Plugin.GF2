@@ -37,6 +37,14 @@ jobs:
           $plan = & ./.github/scripts/Invoke-PluginRelease.ps1 -Action Plan -GF2Version $env:PLUGIN_VERSION
           if ($env:PLUGIN_VERSION -match '[-+]') { throw 'Stable distribution requires an unqualified x.y.z version.' }
           & ./.github/scripts/Invoke-PluginRelease.ps1 -Action CheckTags -Plan $plan -Revision $env:SOURCE_SHA
+      - name: Check distribution credentials
+        shell: pwsh
+        env:
+          RELEASE_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:RELEASE_TOKEN)) {
+            throw 'Configure RELEASE_REPO_TOKEN with branch write and pull request permissions for misaka10843/CollapsePlugin-ReleaseRepo before releasing.'
+          }
   build:
     needs: prepare
     uses: ./.github/workflows/package.yml
@@ -48,6 +56,7 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@v6
         with:
@@ -86,6 +95,7 @@ jobs:
           gh release create $tag @files --target $env:SOURCE_SHA --title "GF2 v$env:PLUGIN_VERSION" --notes-file RELEASE_NOTES.md
           if ($LASTEXITCODE -ne 0) { throw 'Release creation failed; existing tags and assets are never replaced.' }
       - name: Propose distribution update
+        id: distribution
         uses: peter-evans/create-pull-request@v8
         with:
           token: ${{ secrets.RELEASE_REPO_TOKEN }}
@@ -96,6 +106,20 @@ jobs:
           body-path: RELEASE_NOTES.md
           commit-message: 'feat (release): update GF2 plugin package'
           delete-branch: false
+      - name: Summarize release and distribution
+        shell: pwsh
+        env:
+          RELEASE_URL: https://github.com/${{ github.repository }}/releases/tag/GF2@v${{ inputs.version }}
+          DISTRIBUTION_PR: ${{ steps.distribution.outputs.pull-request-url }}
+        run: |
+          "## GF2 release" >> $env:GITHUB_STEP_SUMMARY
+          "Release: $env:RELEASE_URL" >> $env:GITHUB_STEP_SUMMARY
+          if ($env:DISTRIBUTION_PR) {
+            "Distribution PR: $env:DISTRIBUTION_PR" >> $env:GITHUB_STEP_SUMMARY
+            'Merge the distribution PR before expecting the stable CDN to serve this version.' >> $env:GITHUB_STEP_SUMMARY
+          } else {
+            'No distribution changes; no PR was created.' >> $env:GITHUB_STEP_SUMMARY
+          }
       - name: Write back distributed version
         shell: pwsh
         env:
