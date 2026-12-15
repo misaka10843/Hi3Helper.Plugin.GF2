@@ -19,9 +19,24 @@ public partial class Gf2GameManager : GameManagerBase
     internal LauncherConfig? Released { get; private set; }
     protected override bool HasPreload => false;
     protected override bool IsInstalled => Root != null && CurrentGameVersion != GameVersion.Empty && File.Exists(SafePaths.Resolve(Root, "GF2_Exilium.exe"));
-    protected override bool HasUpdate => IsInstalled && Released != null &&
-        (GameMetadata.Read(Root!).GetValueOrDefault("ClientVersion") != Released.ClientVersion ||
-         GameMetadata.Read(Root!).GetValueOrDefault("CacheResVersion") != Released.CacheVersion);
+    protected override bool HasUpdate
+    {
+        get
+        {
+            if (!IsInstalled || Released == null) return false;
+            Dictionary<string, string> local = GameMetadata.Read(Root!);
+            if (!Version.TryParse(local.GetValueOrDefault("ClientVersion"), out var client)
+                || client < Version.Parse(Released.ClientVersion)) return true;
+            try
+            {
+                Gf2Version cached = Gf2Version.Parse(local.GetValueOrDefault("CacheResVersion") ?? "");
+                Gf2Version released = Gf2Version.Parse(Released.ResourceVersion);
+                return (cached.Major, cached.Minor, cached.Client, cached.Resource)
+                    .CompareTo((released.Major, released.Minor, released.Client, released.Resource)) < 0;
+            }
+            catch (InvalidDataException) { return true; }
+        }
+    }
     protected override void SetCurrentGameVersionInner(in GameVersion gameVersion)
         => CurrentGameVersion = gameVersion;
     protected override void SetGamePathInner(string gamePath) => LoadConfig();

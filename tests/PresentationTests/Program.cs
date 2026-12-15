@@ -67,6 +67,20 @@ clock.Advance(300); reporter.Report(new("VerifyInstalled", 75, 100, 1, 4));
 Check(snapshots[^2].DownloadedBytes == 25 && snapshots[^1].DownloadedBytes == 75
     && stateChanges.Count(x => x == InstallProgressState.Verify) == 1,
     "verification forwards byte deltas without resetting the host speed baseline");
+string versionRoot = Path.Combine(Path.GetTempPath(), "gf2-version-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(Path.Combine(versionRoot, GameMetadata.CacheRelative));
+File.WriteAllText(Path.Combine(versionRoot, "GF2_Exilium.exe"), "test fixture");
+Gf2GameManager versionManager = new();
+typeof(Gf2GameManager).GetProperty("Released", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+    .SetValue(versionManager, new LauncherConfig { ClientVersion = "4.0.5136", ResourceVersion = "4.0.5136.15428.29758", ClientBase = "https://example.test/", ResourceBase = "https://example.test/" });
+foreach (var entry in new[] { ("999999", 29758, false), ("0", 29758, false), ("0", 30501, false), ("0", 29757, true) })
+{
+    File.WriteAllText(Path.Combine(versionRoot, GameMetadata.CacheRelative, "GameConfig.cfg"), $"ClientVersion:4.0.5136\nCacheResVersion:4.0.5136.{entry.Item1}.{entry.Item2}\n");
+    versionManager.SetGamePath(versionRoot);
+    versionManager.IsGameHasUpdate(out bool update);
+    Check(update == entry.Item3, $"version reload handles code {entry.Item1} and resource {entry.Item2}");
+}
+Check(new Gf2PresetConfig().ZoneName == "Mainland China", "region uses the Hypergryph host localization key");
 Console.WriteLine($"Passed {checks} presentation/progress checks; no external services or installed plugin files were used.");
 
 static unsafe void CheckBackgrounds(nint handle, int count, bool video)

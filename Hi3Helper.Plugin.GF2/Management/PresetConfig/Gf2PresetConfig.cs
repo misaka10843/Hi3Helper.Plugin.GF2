@@ -18,7 +18,7 @@ public partial class Gf2PresetConfig : PluginPresetConfigBase
     public override string GameRegistryKeyName => "Hi3Helper.Plugin.GF2.CN";
     public override string ProfileName => "GF2Cn";
     public override string ZoneDescription => "少女前线2：追放（中国大陆官方服）";
-    public override string ZoneName => "China";
+    public override string ZoneName => "Mainland China";
     public override string ZoneFullName => "少女前线2：追放";
     public override string ZoneLogoUrl => string.Empty;
     public override string ZonePosterUrl => string.Empty;
