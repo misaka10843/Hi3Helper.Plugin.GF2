@@ -87,19 +87,15 @@ public static class Archives
     }
 
     public static async Task<bool> VerifyExtractedAsync(string root, IReadOnlyDictionary<string, string> hashes, CancellationToken token,
-        Action<int, int>? progress = null)
+        Action<int, int>? progress = null, Action<long, long, int, int>? byteProgress = null)
     {
         if (hashes.Count == 0) return false;
-        int checkedFiles = 0;
-        progress?.Invoke(0, hashes.Count);
-        foreach ((string relative, string expected) in hashes)
+        VerificationFile[] files = hashes.Select(x => new VerificationFile(SafePaths.Resolve(root, x.Key), x.Value, null, false)).ToArray();
+        IReadOnlyList<int> broken = await FileVerification.VerifyAsync(files, token, (bytes, total, count, totalCount) =>
         {
-            string full = SafePaths.Resolve(root, relative);
-            if (!File.Exists(full)) return false;
-            await using FileStream stream = File.OpenRead(full);
-            if (!Convert.ToHexString(await SHA256.HashDataAsync(stream, token)).Equals(expected, StringComparison.OrdinalIgnoreCase)) return false;
-            progress?.Invoke(++checkedFiles, hashes.Count);
-        }
-        return true;
+            progress?.Invoke(count, totalCount);
+            byteProgress?.Invoke(bytes, total, count, totalCount);
+        });
+        return broken.Count == 0;
     }
 }

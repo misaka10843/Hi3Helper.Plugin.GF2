@@ -62,6 +62,11 @@ Check(stateChanges.SequenceEqual(new[] { InstallProgressState.Download }), "down
 Check(snapshots.Select(x => x.DownloadedBytes).SequenceEqual(new long[] { 40, 70, 95, 100 }), "progress is throttled to 300 ms while retaining the initial and final samples");
 reporter.Report(new("VerifyInstalled", 0, 100, 0, 4));
 Check(stateChanges[^1] == InstallProgressState.Verify, "post-install integrity verification is presented as verification rather than network download");
+clock.Advance(300); reporter.Report(new("VerifyInstalled", 25, 100, 0, 4));
+clock.Advance(300); reporter.Report(new("VerifyInstalled", 75, 100, 1, 4));
+Check(snapshots[^2].DownloadedBytes == 25 && snapshots[^1].DownloadedBytes == 75
+    && stateChanges.Count(x => x == InstallProgressState.Verify) == 1,
+    "verification forwards byte deltas without resetting the host speed baseline");
 Console.WriteLine($"Passed {checks} presentation/progress checks; no external services or installed plugin files were used.");
 
 static unsafe void CheckBackgrounds(nint handle, int count, bool video)

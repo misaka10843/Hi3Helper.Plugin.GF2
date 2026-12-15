@@ -91,6 +91,31 @@ using (FileStream clientLock = new(Path.Combine(game, "GF2_Exilium.exe"), FileMo
 List<OperationProgress> cachedFrames = [];
 await installer.InstallAsync(game, cachedFrames.Add);
 Check(cachedFrames.All(x => x.State != "Download"), "fully cached verification does not pretend to be a network download");
+foreach (string phase in new[] { "Verify", "VerifyInstalled" })
+{
+    OperationProgress[] frames = cachedFrames.Where(x => x.State == phase && x.Total > 0).ToArray();
+    Check(frames.Any(x => x.Current > 0) && frames.Zip(frames.Skip(1)).All(x => x.First.Current <= x.Second.Current)
+        && frames.All(x => x.Current <= x.Total) && frames[^1].Current == frames[^1].Total,
+        phase + " reports monotonic verified bytes for the host speed calculator");
+}
+string largeFile = Path.Combine(root, "verify-stream.bin");
+byte[] largeData = new byte[4 * 1024 * 1024];
+new Random(42).NextBytes(largeData);
+await File.WriteAllBytesAsync(largeFile, largeData);
+VerificationFile largeCheck = new(largeFile, Convert.ToHexString(SHA256.HashData(largeData)), largeData.Length, false);
+List<(long Bytes, int Completed)> verifyFrames = [];
+Check((await FileVerification.VerifyAsync([largeCheck], default, (bytes, _, completed, _) => verifyFrames.Add((bytes, completed)))).Count == 0
+    && verifyFrames.Any(x => x.Bytes > 0 && x.Bytes < largeData.Length && x.Completed == 0),
+    "large-file verification reports throughput before the file completes");
+using (CancellationTokenSource verifyCancel = new())
+{
+    try
+    {
+        await FileVerification.VerifyAsync([largeCheck], verifyCancel.Token, (bytes, _, _, _) => { if (bytes > 0) verifyCancel.Cancel(); });
+        throw new Exception("Chunk verification cancellation ignored.");
+    }
+    catch (OperationCanceledException) { Check(true, "parallel verification cancels during an individual file read"); }
+}
 
 string lateCorruptionGame = Path.Combine(root, "late-corruption");
 bool corruptedOnce = false;

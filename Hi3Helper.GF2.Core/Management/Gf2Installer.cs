@@ -1,7 +1,6 @@
 using System.Text;
 using System.Text.Json;
 using System.Diagnostics;
-using System.Security.Cryptography;
 
 using Hi3Helper.GF2.Core.Api;
 using Hi3Helper.GF2.Core.Utils;
@@ -104,24 +103,32 @@ public sealed class Gf2Installer(HttpClient http, Func<int, CancellationToken, V
         string clientReceipt = SafePaths.Resolve(working, "receipts/client-" + plan.Config.ClientVersion + ".json");
         string clientPackage = SafePaths.Resolve(working, "downloads/" + plan.Config.ClientVersion + "/GF2_Exilium_Origin.zip");
         Report(new("Verify", 0, plan.TotalBytes, 0, plan.Files.Count));
+        diagnostic?.Invoke("Verifying cached client and resources with up to 4 workers");
+        List<VerificationFile> checks = [];
         if (!plan.NeedsClient)
         {
             Dictionary<string, string>? hashes = await ReadReceiptAsync(clientReceipt, token);
-            if (hashes == null || !await Archives.VerifyExtractedAsync(root, hashes, token,
-                (checkedFiles, _) => Report(new("Verify", 0, plan.TotalBytes, checkedFiles, plan.Files.Count + hashes.Count))))
+            if (hashes == null || hashes.Count == 0)
                 plan = plan with { NeedsClient = true };
-            count = hashes?.Count ?? 0;
+            else checks.AddRange(hashes.Select(x => new VerificationFile(SafePaths.Resolve(root, x.Key), x.Value, null, false)));
         }
-        int totalFiles = plan.Files.Count + (plan.NeedsClient ? 1 : 0);
-        int verificationTotal = plan.Files.Count + count;
+        int clientFiles = checks.Count;
+        List<string> targets = [];
         foreach (ResourceFile file in plan.Files)
         {
             token.ThrowIfCancellationRequested();
             string target = file.IsArchive ? CachePath(root, file) : SafePaths.Resolve(resources, file.RelativePath);
-            if (await Transfers.MatchesAsync(target, file.Size, file.Md5, token)) current += file.Size;
-            else missing.Add((file, target));
-            Report(new("Verify", 0, plan.TotalBytes, ++count, verificationTotal));
+            targets.Add(target);
+            checks.Add(new(target, file.Md5, file.Size, true));
         }
+        IReadOnlyList<int> broken = await FileVerification.VerifyAsync(checks, token,
+            (bytes, total, completed, all) => Report(new("Verify", bytes, total, completed, all)));
+        if (broken.Any(x => x < clientFiles)) plan = plan with { NeedsClient = true };
+        HashSet<int> brokenResources = broken.Where(x => x >= clientFiles).Select(x => x - clientFiles).ToHashSet();
+        for (int i = 0; i < plan.Files.Count; i++)
+            if (brokenResources.Contains(i)) missing.Add((plan.Files[i], targets[i]));
+            else current += plan.Files[i].Size;
+        int totalFiles = plan.Files.Count + (plan.NeedsClient ? 1 : 0);
         count = plan.Files.Count - missing.Count;
         List<(Uri Url, string Target, long Size, string? Md5)> downloads = missing
             .Select(x => (x.File.Url, x.Target, x.File.Size, (string?)x.File.Md5)).ToList();
@@ -247,6 +254,7 @@ public sealed class Gf2Installer(HttpClient http, Func<int, CancellationToken, V
     public static async Task<IReadOnlyList<IntegrityIssue>> VerifyInstallationAsync(string root, InstallPlan plan,
         Action<OperationProgress>? progress = null, CancellationToken token = default)
     {
+        progress?.Invoke(new("VerifyInstalled", 0, 0, 0, plan.Files.Count));
         List<(string Path, string Hash, long? Size, bool Md5, string Owner)> expected = [];
         List<IntegrityIssue> issues = [];
         string resources = SafePaths.Resolve(root, GameMetadata.CacheRelative + "/AssetBundles_Windows");
@@ -262,24 +270,11 @@ public sealed class Gf2Installer(HttpClient http, Func<int, CancellationToken, V
             if (file.IsArchive) await AddReceipt(SafePaths.Resolve(root, "_Hi3_GF2/receipts/" + file.Md5 + ".json"), resources, file.RelativePath);
             else expected.Add((SafePaths.Resolve(resources, file.RelativePath), file.Md5, file.Size, true, file.RelativePath));
         }
-        long total = expected.Sum(x => File.Exists(x.Path) ? new FileInfo(x.Path).Length : 0);
-        long current = 0;
-        int count = 0;
-        progress?.Invoke(new("VerifyInstalled", 0, total, 0, expected.Count));
-        foreach (var item in expected)
-        {
-            token.ThrowIfCancellationRequested();
-            bool valid = false;
-            if (File.Exists(item.Path))
-            {
-                await using FileStream stream = File.OpenRead(item.Path);
-                byte[] hash = item.Md5 ? await MD5.HashDataAsync(stream, token) : await SHA256.HashDataAsync(stream, token);
-                valid = (item.Size == null || stream.Length == item.Size) && Convert.ToHexString(hash).Equals(item.Hash, StringComparison.OrdinalIgnoreCase);
-                current += stream.Length;
-            }
-            if (!valid) issues.Add(new(Path.GetRelativePath(root, item.Path), item.Owner));
-            progress?.Invoke(new("VerifyInstalled", current, total, ++count, expected.Count));
-        }
+        VerificationFile[] checks = expected.Select(x => new VerificationFile(x.Path, x.Hash, x.Size, x.Md5)).ToArray();
+        IReadOnlyList<int> broken = await FileVerification.VerifyAsync(checks, token,
+            (bytes, total, completed, all) => progress?.Invoke(new("VerifyInstalled", bytes, total, completed, all)));
+        foreach (int index in broken)
+            issues.Add(new(Path.GetRelativePath(root, expected[index].Path), expected[index].Owner));
         return issues;
     }
 

@@ -19,7 +19,7 @@ A third-party plugin developed for [Collapse Launcher](https://collapselauncher.
 
 - Version Detection: Retrieves official client and resource versions.
 - Game Management: Downloads, installs, updates, and launches the game, with resumable transfers.
-- Integrity Verification: Verifies installed client and resource files after installation and updates, and repairs missing or corrupted files.
+- Integrity Verification: Uses up to four parallel workers with live verification throughput, verifies installed client and resource files after installation and updates, and repairs missing or corrupted files.
 - Information Retrieval: Displays official news, banners, and a video background with an image fallback.
 - Social Media Panel: Provides official community links and the WeChat QR code.
 - Progress Reporting: Reports download speed and installation stages, with local diagnostic logs.
